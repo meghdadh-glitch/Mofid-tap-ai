@@ -1,4 +1,5 @@
 
+
 package com.mofid.tapeai
 
 import android.os.Bundle
@@ -43,15 +44,21 @@ data class StockQuote(
     val change: String = "—",
     val volume: String = "—",
     val value: String = "—",
+    val realBuyCount: String = "—",
+    val realSellCount: String = "—",
+    val realBuyAvg: String = "—",
+    val realSellAvg: String = "—",
+    val power: String = "—",
+    val moneyFlow: String = "—",
+    val legalBuy: String = "—",
+    val legalSell: String = "—",
     val error: String = ""
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            Dashboard()
-        }
+        setContent { Dashboard() }
     }
 }
 
@@ -63,7 +70,7 @@ private fun number(obj: JSONObject, vararg keys: String): Double {
             is String -> value.toDoubleOrNull()
             else -> null
         }
-        if (result != null && result != 0.0) return result
+        if (result != null) return result
     }
     return 0.0
 }
@@ -80,59 +87,48 @@ private fun getJson(address: String): JSONObject {
     connection.readTimeout = 12000
     connection.setRequestProperty("User-Agent", "Mozilla/5.0")
     connection.setRequestProperty("Accept", "application/json")
-
     try {
         val code = connection.responseCode
-        val stream = if (code in 200..299) {
-            connection.inputStream
-        } else {
-            connection.errorStream
-        }
+        val stream = if (code in 200..299) connection.inputStream
+        else connection.errorStream
         val body = stream.bufferedReader(Charsets.UTF_8).use {
             it.readText()
         }
-        if (code !in 200..299) {
-            throw Exception("خطای سرور: $code")
-        }
+        if (code !in 200..299) throw Exception("خطای سرور: $code")
         return JSONObject(body)
     } finally {
         connection.disconnect()
     }
 }
 
+private fun findInstrumentCode(symbol: String): String {
+    val encoded = URLEncoder.encode(symbol, "UTF-8")
+    val json = getJson(
+        "https://cdn.tsetmc.com/api/Instrument/GetInstrumentSearch/$encoded"
+    )
+    val instruments = json.optJSONArray("instrumentSearch")
+        ?: throw Exception("نماد پیدا نشد")
+
+    for (i in 0 until instruments.length()) {
+        val item = instruments.optJSONObject(i) ?: continue
+        if (item.optString("lVal18AFC") == symbol) {
+            return item.optString("insCode")
+        }
+    }
+
+    if (instruments.length() > 0) {
+        return instruments.optJSONObject(0)?.optString("insCode") ?: ""
+    }
+    throw Exception("کد نماد دریافت نشد")
+}
+
 private fun fetchQuote(symbol: String): StockQuote {
     try {
-        val encoded = URLEncoder.encode(symbol, "UTF-8")
-        val searchUrl =
-            "https://cdn.tsetmc.com/api/Instrument/GetInstrumentSearch/$encoded"
+        val code = findInstrumentCode(symbol)
 
-        val searchJson = getJson(searchUrl)
-        val instruments = searchJson.optJSONArray("instrumentSearch")
-            ?: throw Exception("نماد پیدا نشد")
-
-        var instrumentCode = ""
-
-        for (i in 0 until instruments.length()) {
-            val item = instruments.optJSONObject(i) ?: continue
-            if (item.optString("lVal18AFC") == symbol) {
-                instrumentCode = item.optString("insCode")
-                break
-            }
-        }
-
-        if (instrumentCode.isBlank() && instruments.length() > 0) {
-            instrumentCode = instruments.optJSONObject(0)
-                ?.optString("insCode") ?: ""
-        }
-
-        if (instrumentCode.isBlank()) {
-            throw Exception("کد نماد دریافت نشد")
-        }
-
-        val quoteUrl =
-            "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/$instrumentCode"
-
-        val quoteJson = getJson(quoteUrl)
+        val quoteJson = getJson(
+            "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/$code"
+        )
         val info = quoteJson.optJSONObject("closingPriceInfo")
             ?: throw Exception("اطلاعات قیمت موجود نیست")
 
@@ -143,24 +139,53 @@ private fun fetchQuote(symbol: String): StockQuote {
         val value = number(info, "qTotCap")
 
         val percent = if (yesterday > 0) {
-            ((closing - yesterday) / yesterday) * 100
-        } else {
-            number(info, "priceChangePercent")
-        }
+            (closing - yesterday) / yesterday * 100
+        } else 0.0
 
-        val changeText = if (yesterday > 0 || percent != 0.0) {
-            String.format(Locale.US, "%.2f%%", percent)
+        val clientJson = getJson(
+            "https://cdn.tsetmc.com/api/ClientType/GetClientType/$code/1/0"
+        )
+        val client = clientJson.optJSONObject("clientType")
+            ?: throw Exception("اطلاعات حقیقی و حقوقی موجود نیست")
+
+        val buyIVol = number(client, "buy_I_Volume")
+        val sellIVol = number(client, "sell_I_Volume")
+        val buyNVol = number(client, "buy_N_Volume")
+        val sellNVol = number(client, "sell_N_Volume")
+
+        val buyCount = number(client, "buy_CountI", "buy_I_Count")
+        val sellCount = number(client, "sell_CountI", "sell_I_Count")
+
+        val buyAvg = if (buyCount > 0) buyIVol / buyCount else 0.0
+        val sellAvg = if (sellCount > 0) sellIVol / sellCount else 0.0
+
+        val power = if (sellAvg > 0) buyAvg / sellAvg else 0.0
+
+        val buyValue = number(client, "buy_I_Value")
+        val sellValue = number(client, "sell_I_Value")
+        val netFlow = if (buyValue > 0 || sellValue > 0) {
+            (buyValue - sellValue) / 10_000_000_000.0
         } else {
-            "—"
+            (buyIVol - sellIVol) * closing / 10_000_000_000.0
         }
 
         return StockQuote(
             symbol = symbol,
             last = formatted(last),
             closing = formatted(closing),
-            change = changeText,
+            change = if (yesterday > 0)
+                String.format(Locale.US, "%.2f%%", percent) else "—",
             volume = formatted(volume),
-            value = formatted(value)
+            value = formatted(value),
+            realBuyCount = formatted(buyCount),
+            realSellCount = formatted(sellCount),
+            realBuyAvg = formatted(buyAvg),
+            realSellAvg = formatted(sellAvg),
+            power = if (power > 0)
+                String.format(Locale.US, "%.2f", power) else "—",
+            moneyFlow = String.format(Locale.US, "%.2f میلیارد تومان", netFlow),
+            legalBuy = formatted(buyNVol),
+            legalSell = formatted(sellNVol)
         )
     } catch (e: Exception) {
         return StockQuote(
@@ -174,54 +199,40 @@ private fun fetchQuote(symbol: String): StockQuote {
 fun Dashboard() {
     var quotes by remember {
         mutableStateOf(
-            listOf(
-                StockQuote("حفاری"),
-                StockQuote("بزاگرس")
-            )
+            listOf(StockQuote("حفاری"), StockQuote("بزاگرس"))
         )
     }
-
     var loading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("آماده دریافت اطلاعات") }
     var lastUpdate by remember { mutableStateOf("هنوز به‌روزرسانی نشده") }
 
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val handler = remember { Handler(Looper.getMainLooper()) }
 
     fun refresh() {
         if (loading) return
-
         loading = true
-        status = "در حال دریافت اطلاعات از TSETMC..."
+        status = "در حال دریافت اطلاعات..."
 
         thread {
             val results = listOf(
                 fetchQuote("حفاری"),
                 fetchQuote("بزاگرس")
             )
-
-            mainHandler.post {
+            handler.post {
                 quotes = results
                 loading = false
-
-                val hasError = results.any { it.error.isNotBlank() }
-
-                status = if (hasError) {
-                    "دریافت اطلاعات با خطا مواجه شد"
-                } else {
-                    "اطلاعات دریافت شد"
-                }
+                status = if (results.any { it.error.isNotBlank() })
+                    "برخی اطلاعات دریافت نشد"
+                else "اطلاعات دریافت شد"
 
                 lastUpdate = SimpleDateFormat(
-                    "HH:mm:ss",
-                    Locale.getDefault()
+                    "HH:mm:ss", Locale.getDefault()
                 ).format(Date())
             }
         }
     }
 
-    LaunchedEffect(Unit) {
-        refresh()
-    }
+    LaunchedEffect(Unit) { refresh() }
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl
@@ -252,43 +263,31 @@ fun Dashboard() {
                         fontSize = 23.sp,
                         fontWeight = FontWeight.Bold
                     )
-
                     Text(
                         "سامانه هوشمند تابلوخوانی بورس تهران",
-                        color = muted,
-                        fontSize = 13.sp
+                        color = muted
                     )
 
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = panel
-                        ),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    Card(colors = CardDefaults.cardColors(
+                        containerColor = panel
+                    )) {
+                        Column(Modifier.padding(16.dp)) {
                             Text("سرمایه کل: ۳۰۰ میلیون تومان")
                             Text("سرمایه شروع: ۳۰ میلیون تومان")
-                            Text(
-                                "حالت معاملات: آزمایشی و هشدار",
-                                color = green
-                            )
+                            Text("حالت: آزمایشی و هشدار", color = green)
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             "دیده‌بان نمادها",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
-
                         Button(
                             onClick = { refresh() },
                             enabled = !loading
@@ -297,57 +296,41 @@ fun Dashboard() {
                         }
                     }
 
-                    quotes.forEach { quote ->
-                        StockCard(quote)
-                    }
+                    quotes.forEach { StockCard(it) }
 
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = panel
-                        )
-                    ) {
+                    Card(colors = CardDefaults.cardColors(
+                        containerColor = panel
+                    )) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Text(
-                                "وضعیت اتصال",
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("وضعیت اتصال", fontWeight = FontWeight.Bold)
                             Text(status, color = muted)
-                            Text(
-                                "آخرین بررسی: $lastUpdate",
-                                color = muted,
-                                fontSize = 12.sp
-                            )
+                            Text("آخرین بررسی: $lastUpdate", color = muted)
                         }
                     }
 
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = panel
-                        )
-                    ) {
+                    Card(colors = CardDefaults.cardColors(
+                        containerColor = panel
+                    )) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Text(
-                                "استراتژی تابلوخوانی",
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text("• بررسی قدرت خریدار و فروشنده")
-                            Text("• بررسی ورود و خروج پول حقیقی")
-                            Text("• شناسایی حجم غیرعادی")
-                            Text("• بررسی شکست مقاومت و VWAP")
-                            Text("• صدور هشدار برای تصمیم‌گیری دستی")
+                            Text("استراتژی تابلوخوانی", fontWeight = FontWeight.Bold)
+                            Text("• قدرت خریدار و فروشنده")
+                            Text("• ورود و خروج پول حقیقی")
+                            Text("• حجم غیرعادی")
+                            Text("• شکست مقاومت و VWAP")
+                            Text("• هشدار برای تصمیم‌گیری دستی")
                         }
                     }
 
                     Text(
-                        "توجه: اطلاعات از سرویس عمومی TSETMC دریافت می‌شود. " +
-                                "ممکن است خارج از ساعات بازار یا به دلیل محدودیت شبکه در دسترس نباشد. " +
-                                "این برنامه سفارش خرید یا فروش ثبت نمی‌کند.",
+                        "داده‌ها از سرویس عمومی TSETMC دریافت می‌شوند. " +
+                            "ممکن است خارج از ساعات بازار یا به دلیل محدودیت شبکه ناقص باشند. " +
+                            "این برنامه سفارش خرید یا فروش ثبت نمی‌کند.",
                         color = muted,
                         fontSize = 11.sp
                     )
@@ -358,53 +341,51 @@ fun Dashboard() {
 }
 
 @Composable
-fun StockCard(quote: StockQuote) {
+fun StockCard(q: StockQuote) {
     val changeColor = when {
-        quote.change.startsWith("-") -> red
-        quote.change != "—" -> green
+        q.change.startsWith("-") -> red
+        q.change != "—" -> green
         else -> muted
     }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = panel
-        ),
+        colors = CardDefaults.cardColors(containerColor = panel),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    quote.symbol,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    quote.change,
-                    color = changeColor,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(q.symbol, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(q.change, color = changeColor, fontWeight = FontWeight.Bold)
             }
 
             HorizontalDivider(color = Color.DarkGray)
+            Text("آخرین معامله: ${q.last} ریال")
+            Text("قیمت پایانی: ${q.closing} ریال")
+            Text("حجم معاملات: ${q.volume}")
+            Text("ارزش معاملات: ${q.value}")
 
-            Text("آخرین معامله: ${quote.last} ریال")
-            Text("قیمت پایانی: ${quote.closing} ریال")
-            Text("حجم معاملات: ${quote.volume}")
-            Text("ارزش معاملات: ${quote.value}")
+            HorizontalDivider(color = Color.DarkGray)
+            Text("خریداران حقیقی: ${q.realBuyCount}")
+            Text("فروشندگان حقیقی: ${q.realSellCount}")
+            Text("سرانه خرید حقیقی: ${q.realBuyAvg}")
+            Text("سرانه فروش حقیقی: ${q.realSellAvg}")
+            Text("قدرت خریدار به فروشنده: ${q.power}")
+            Text(
+                "خالص پول حقیقی: ${q.moneyFlow}",
+                color = if (q.moneyFlow.startsWith("-")) red else green
+            )
+            Text("حجم خرید حقوقی: ${q.legalBuy}")
+            Text("حجم فروش حقوقی: ${q.legalSell}")
 
-            if (quote.error.isNotBlank()) {
-                Text(
-                    quote.error,
-                    color = red,
-                    fontSize = 12.sp
-                )
+            if (q.error.isNotBlank()) {
+                Text(q.error, color = red, fontSize = 12.sp)
             }
         }
     }
