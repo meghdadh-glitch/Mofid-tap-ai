@@ -151,8 +151,8 @@ fun Dashboard() {
                     "نسخه اولیه | داده‌ها هنوز زنده نیستند",
                     color = Color.Gray,
                     fontSize = 12.sp,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                )
+                    
+                )modifier = Modifier.fillMaxWidth()
             }
         }
     }
