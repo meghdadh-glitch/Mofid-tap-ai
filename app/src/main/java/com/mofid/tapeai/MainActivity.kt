@@ -1,5 +1,4 @@
 
-
 package com.mofid.tapeai
 
 import android.os.Bundle
@@ -7,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +35,7 @@ private val bg = Color(0xFF101820)
 private val panel = Color(0xFF1B2833)
 private val green = Color(0xFF25C685)
 private val red = Color(0xFFFF6262)
+private val orange = Color(0xFFFFB74D)
 private val white = Color(0xFFF1F5F9)
 private val muted = Color(0xFF9EADB9)
 
@@ -54,6 +55,13 @@ data class StockQuote(
     val legalBuy: String = "—",
     val legalSell: String = "—",
     val error: String = ""
+)
+
+data class TradeSignal(
+    val score: Int,
+    val title: String,
+    val reason: String,
+    val color: Color
 )
 
 class MainActivity : ComponentActivity() {
@@ -190,11 +198,129 @@ private fun fetchQuote(symbol: String): StockQuote {
     }
 }
 
+// موتور امتیازدهی اولیه
+private fun signalFor(q: StockQuote): TradeSignal {
+    if (q.error.isNotBlank() || q.power == "—" || q.change == "—") {
+        return TradeSignal(
+            0, "داده ناکافی",
+            "برای صدور هشدار اطلاعات کافی نیست", muted
+        )
+    }
+
+    val power = q.power.toDoubleOrNull() ?: 0.0
+    val change = q.change.replace("%", "").toDoubleOrNull() ?: 0.0
+    val flow = q.moneyFlow
+        .replace(" میلیارد تومان", "")
+        .replace(",", "")
+        .toDoubleOrNull() ?: 0.0
+
+    var score = 0
+
+    score += when {
+        power >= 2.0 -> 4
+        power >= 1.5 -> 3
+        power >= 1.2 -> 2
+        power < 0.7 -> -4
+        power < 0.9 -> -3
+        power < 1.0 -> -2
+        else -> 0
+    }
+
+    score += when {
+        flow >= 5 -> 3
+        flow >= 1 -> 2
+        flow > 0 -> 1
+        flow <= -5 -> -3
+        flow <= -1 -> -2
+        flow < 0 -> -1
+        else -> 0
+    }
+
+    score += when {
+        change >= 2 -> 3
+        change > 0 -> 2
+        change <= -2 -> -3
+        change < 0 -> -2
+        else -> 0
+    }
+
+    score = score.coerceIn(-10, 10)
+
+    return when {
+        score >= 5 -> TradeSignal(
+            score, "فرصت خرید",
+            "قدرت خریدار و نشانه‌های مثبت", green
+        )
+        score >= 2 -> TradeSignal(
+            score, "تمایل به خرید",
+            "شرایط مثبت؛ نیازمند تأیید", green
+        )
+        score <= -5 -> TradeSignal(
+            score, "هشدار فروش",
+            "فشار فروش و نشانه‌های خروج پول", red
+        )
+        score <= -2 -> TradeSignal(
+            score, "احتیاط",
+            "ضعف تقاضا و احتمال افزایش فشار فروش", orange
+        )
+        else -> TradeSignal(
+            score, "نگهداری / صبر",
+            "سیگنال قوی خرید یا فروش دیده نمی‌شود", muted
+        )
+    }
+}
+
+@Composable
+fun SignalGauge(score: Int, color: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            for (i in 0 until 20) {
+                val active = if (score < 0) {
+                    i < 10 + score
+                } else {
+                    i in 10 until (10 + score)
+                }
+
+                val segmentColor = if (active) {
+                    color
+                } else {
+                    Color(0xFF34434F)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(10.dp)
+                        .background(
+                            segmentColor,
+                            RoundedCornerShape(3.dp)
+                        )
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("۱۰-", color = red, fontSize = 11.sp)
+            Text("۰", color = muted, fontSize = 11.sp)
+            Text("۱۰+", color = green, fontSize = 11.sp)
+        }
+    }
+}
+
 @Composable
 fun Dashboard() {
     val context = LocalContext.current
     val prefs = remember {
-        context.getSharedPreferences("watchlist", android.content.Context.MODE_PRIVATE)
+        context.getSharedPreferences(
+            "watchlist",
+            android.content.Context.MODE_PRIVATE
+        )
     }
 
     var symbols by remember {
@@ -304,6 +430,7 @@ fun Dashboard() {
                         fontSize = 23.sp,
                         fontWeight = FontWeight.Bold
                     )
+
                     Text(
                         "سامانه هوشمند تابلوخوانی بورس تهران",
                         color = muted
@@ -356,7 +483,10 @@ fun Dashboard() {
                             onClick = { refresh(symbols) },
                             enabled = !loading
                         ) {
-                            Text(if (loading) "در حال دریافت..." else "به‌روزرسانی")
+                            Text(
+                                if (loading) "در حال دریافت..."
+                                else "به‌روزرسانی"
+                            )
                         }
                     }
 
@@ -386,7 +516,10 @@ fun Dashboard() {
                             Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Text("استراتژی تابلوخوانی", fontWeight = FontWeight.Bold)
+                            Text(
+                                "استراتژی تابلوخوانی",
+                                fontWeight = FontWeight.Bold
+                            )
                             Text("• قدرت خریدار و فروشنده")
                             Text("• ورود و خروج پول حقیقی")
                             Text("• حجم غیرعادی")
@@ -398,6 +531,7 @@ fun Dashboard() {
                     Text(
                         "داده‌ها از سرویس عمومی TSETMC دریافت می‌شوند. " +
                             "ممکن است خارج از ساعات بازار یا به دلیل محدودیت شبکه ناقص باشند. " +
+                            "امتیاز فعلی مدل اولیه است و تضمین سود نیست. " +
                             "این برنامه سفارش خرید یا فروش ثبت نمی‌کند.",
                         color = muted,
                         fontSize = 11.sp
@@ -410,6 +544,8 @@ fun Dashboard() {
 
 @Composable
 fun StockCard(q: StockQuote, onRemove: () -> Unit) {
+    val signal = signalFor(q)
+
     val changeColor = when {
         q.change.startsWith("-") -> red
         q.change != "—" -> green
@@ -430,9 +566,17 @@ fun StockCard(q: StockQuote, onRemove: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(q.symbol, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    q.symbol,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(q.change, color = changeColor, fontWeight = FontWeight.Bold)
+                    Text(
+                        q.change,
+                        color = changeColor,
+                        fontWeight = FontWeight.Bold
+                    )
                     Spacer(Modifier.width(10.dp))
                     TextButton(onClick = onRemove) {
                         Text("حذف", color = red)
@@ -441,21 +585,51 @@ fun StockCard(q: StockQuote, onRemove: () -> Unit) {
             }
 
             HorizontalDivider(color = Color.DarkGray)
+
+            Text("شاخص قدرت معاملاتی", fontWeight = FontWeight.Bold)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (signal.score > 0) "+${signal.score}"
+                    else signal.score.toString(),
+                    color = signal.color,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    signal.title,
+                    color = signal.color,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            SignalGauge(signal.score, signal.color)
+            Text(signal.reason, color = muted, fontSize = 12.sp)
+
+            HorizontalDivider(color = Color.DarkGray)
+
             Text("آخرین معامله: ${q.last} ریال")
             Text("قیمت پایانی: ${q.closing} ریال")
             Text("حجم معاملات: ${q.volume}")
             Text("ارزش معاملات: ${q.value}")
 
             HorizontalDivider(color = Color.DarkGray)
+
             Text("خریداران حقیقی: ${q.realBuyCount}")
             Text("فروشندگان حقیقی: ${q.realSellCount}")
             Text("سرانه خرید حقیقی: ${q.realBuyAvg}")
             Text("سرانه فروش حقیقی: ${q.realSellAvg}")
             Text("قدرت خریدار به فروشنده: ${q.power}")
+
             Text(
                 "خالص پول حقیقی: ${q.moneyFlow}",
                 color = if (q.moneyFlow.startsWith("-")) red else green
             )
+
             Text("حجم خرید حقوقی: ${q.legalBuy}")
             Text("حجم فروش حقوقی: ${q.legalSell}")
 
