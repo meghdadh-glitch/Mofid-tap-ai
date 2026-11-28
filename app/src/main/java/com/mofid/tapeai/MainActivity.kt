@@ -4,7 +4,6 @@ package com.mofid.tapeai
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +49,7 @@ fun Dashboard() {
                     fontSize = 25.sp,
                     fontWeight = FontWeight.Bold
                 )
+
                 Text(
                     "دستیار هوشمند تابلوخوانی بورس تهران",
                     color = Color.LightGray,
@@ -65,17 +65,23 @@ fun Dashboard() {
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(Modifier.padding(18.dp)) {
-                        Text("سرمایه معاملاتی", color = Color.White)
+                        Text(
+                            "سرمایه معاملاتی",
+                            color = Color.White
+                        )
+
                         Text(
                             "۳۰۰,۰۰۰,۰۰۰ تومان",
                             color = Green,
                             fontSize = 23.sp,
                             fontWeight = FontWeight.Bold
                         )
+
                         Text(
                             "سرمایه شروع: ۳۰ میلیون تومان",
                             color = Color.LightGray
                         )
+
                         Text(
                             "حالت: معاملات آزمایشی",
                             color = Green
@@ -94,11 +100,21 @@ fun Dashboard() {
             }
 
             item {
-                StockCard("حفاری", "در انتظار دریافت داده", "—", Green)
+                StockCard(
+                    "حفاری",
+                    "در انتظار دریافت داده",
+                    "—",
+                    Green
+                )
             }
 
             item {
-                StockCard("بزاگرس", "در انتظار دریافت داده", "—", Green)
+                StockCard(
+                    "بزاگرس",
+                    "در انتظار دریافت داده",
+                    "—",
+                    Green
+                )
             }
 
             item {
@@ -115,11 +131,28 @@ fun Dashboard() {
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
+
                         Spacer(Modifier.height(10.dp))
-                        Text("• قدرت خریدار و فروشنده", color = Color.White)
-                        Text("• ورود و خروج پول حقیقی", color = Color.White)
-                        Text("• حجم غیرعادی معاملات", color = Color.White)
-                        Text("• شکست مقاومت و VWAP", color = Color.White)
+
+                        Text(
+                            "• قدرت خریدار و فروشنده",
+                            color = Color.White
+                        )
+
+                        Text(
+                            "• ورود و خروج پول حقیقی",
+                            color = Color.White
+                        )
+
+                        Text(
+                            "• حجم غیرعادی معاملات",
+                            color = Color.White
+                        )
+
+                        Text(
+                            "• شکست مقاومت و VWAP",
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -138,6 +171,7 @@ fun Dashboard() {
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
+
                         Text(
                             "هنوز هشداری ثبت نشده است.",
                             color = Color.LightGray
@@ -151,8 +185,8 @@ fun Dashboard() {
                     "نسخه اولیه | داده‌ها هنوز زنده نیستند",
                     color = Color.Gray,
                     fontSize = 12.sp,
-                    
-                )modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -185,9 +219,18 @@ fun StockCard(
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(status, color = statusColor, fontSize = 13.sp)
+
+                Text(
+                    status,
+                    color = statusColor,
+                    fontSize = 13.sp
+                )
             }
-            Text(price, color = Color.White)
+
+            Text(
+                price,
+                color = Color.White
+            )
         }
     }
 }
