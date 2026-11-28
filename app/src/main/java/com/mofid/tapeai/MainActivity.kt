@@ -1,9 +1,16 @@
 
+
 package com.mofid.tapeai
 
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Vibrator
+import android.os.VibrationEffect
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -198,7 +205,6 @@ private fun fetchQuote(symbol: String): StockQuote {
     }
 }
 
-// موتور امتیازدهی اولیه
 private fun signalFor(q: StockQuote): TradeSignal {
     if (q.error.isNotBlank() || q.power == "—" || q.change == "—") {
         return TradeSignal(
@@ -270,6 +276,76 @@ private fun signalFor(q: StockQuote): TradeSignal {
     }
 }
 
+private fun shareForChatGPT(context: Context, q: StockQuote) {
+    val signal = signalFor(q)
+
+    val message = """
+تحلیل تخصصی نماد بورس ایران: ${q.symbol}
+
+اطلاعات تابلو:
+آخرین معامله: ${q.last} ریال
+قیمت پایانی: ${q.closing} ریال
+درصد تغییر: ${q.change}
+حجم معاملات: ${q.volume}
+ارزش معاملات: ${q.value}
+تعداد خریداران حقیقی: ${q.realBuyCount}
+تعداد فروشندگان حقیقی: ${q.realSellCount}
+سرانه خرید حقیقی: ${q.realBuyAvg}
+سرانه فروش حقیقی: ${q.realSellAvg}
+قدرت خریدار به فروشنده: ${q.power}
+خالص پول حقیقی: ${q.moneyFlow}
+حجم خرید حقوقی: ${q.legalBuy}
+حجم فروش حقوقی: ${q.legalSell}
+
+امتیاز اولیه برنامه: ${signal.score} از ۱۰
+وضعیت اولیه: ${signal.title}
+
+لطفاً اطلاعات را مستقل بررسی کن و مشخص کن:
+۱. خرید، نگهداری، احتیاط یا فروش؟
+۲. آیا نشانه ورود یا خروج پول وجود دارد؟
+۳. قدرت خریدار و فروشنده چگونه است؟
+۴. نقاط حمایت و مقاومت احتمالی چیست؟
+۵. چه اطلاعات دیگری برای تأیید تحلیل لازم است؟
+
+اگر داده‌ها کافی نیستند صریح بگو. از ساختن قیمت یا اطلاعات لحظه‌ای خودداری کن.
+""".trimIndent()
+
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, message)
+    }
+
+    try {
+        context.startActivity(
+            Intent.createChooser(intent, "ارسال تحلیل به ChatGPT")
+        )
+    } catch (e: Exception) {
+        Toast.makeText(context, "برنامه اشتراک‌گذاری در دسترس نیست", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun playAlert(context: Context, score: Int) {
+    try {
+        val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90)
+        tone.startTone(
+            if (score >= 5) ToneGenerator.TONE_PROP_ACK
+            else ToneGenerator.TONE_PROP_NACK,
+            700
+        )
+
+        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        if (vibrator.hasVibrator()) {
+            vibrator.vibrate(
+                VibrationEffect.createOneShot(
+                    400,
+                    VibrationEffect.DEFAULT_AMPLITUDE
+                )
+            )
+        }
+    } catch (_: Exception) {
+    }
+}
+
 @Composable
 fun SignalGauge(score: Int, color: Color) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -284,18 +360,12 @@ fun SignalGauge(score: Int, color: Color) {
                     i in 10 until (10 + score)
                 }
 
-                val segmentColor = if (active) {
-                    color
-                } else {
-                    Color(0xFF34434F)
-                }
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(10.dp)
                         .background(
-                            segmentColor,
+                            if (active) color else Color(0xFF34434F),
                             RoundedCornerShape(3.dp)
                         )
                 )
@@ -317,10 +387,7 @@ fun SignalGauge(score: Int, color: Color) {
 fun Dashboard() {
     val context = LocalContext.current
     val prefs = remember {
-        context.getSharedPreferences(
-            "watchlist",
-            android.content.Context.MODE_PRIVATE
-        )
+        context.getSharedPreferences("watchlist", Context.MODE_PRIVATE)
     }
 
     var symbols by remember {
@@ -335,6 +402,9 @@ fun Dashboard() {
     }
     var newSymbol by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    var alarmEnabled by remember {
+        mutableStateOf(prefs.getBoolean("alarm_enabled", true))
+    }
     var status by remember { mutableStateOf("آماده دریافت اطلاعات") }
     var lastUpdate by remember { mutableStateOf("هنوز به‌روزرسانی نشده") }
 
@@ -359,6 +429,18 @@ fun Dashboard() {
             handler.post {
                 quotes = results
                 loading = false
+
+                if (alarmEnabled) {
+                    results.forEach { q ->
+                        val signal = signalFor(q)
+                        if (q.error.isBlank() &&
+                            (signal.score >= 5 || signal.score <= -5)
+                        ) {
+                            playAlert(context, signal.score)
+                        }
+                    }
+                }
+
                 status = if (results.any { it.error.isNotBlank() })
                     "برخی اطلاعات دریافت نشد"
                 else "اطلاعات دریافت شد"
@@ -436,9 +518,7 @@ fun Dashboard() {
                         color = muted
                     )
 
-                    Card(colors = CardDefaults.cardColors(
-                        containerColor = panel
-                    )) {
+                    Card(colors = CardDefaults.cardColors(containerColor = panel)) {
                         Column(Modifier.padding(16.dp)) {
                             Text("سرمایه کل: ۳۰۰ میلیون تومان")
                             Text("سرمایه شروع: ۳۰ میلیون تومان")
@@ -446,11 +526,35 @@ fun Dashboard() {
                         }
                     }
 
-                    Text(
-                        "افزودن نماد جدید",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Card(colors = CardDefaults.cardColors(containerColor = panel)) {
+                        Column(
+                            Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("تنظیم هشدار صوتی", fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if (alarmEnabled) "آلارم روشن است" else "آلارم خاموش است")
+                                Switch(
+                                    checked = alarmEnabled,
+                                    onCheckedChange = {
+                                        alarmEnabled = it
+                                        prefs.edit().putBoolean("alarm_enabled", it).apply()
+                                    }
+                                )
+                            }
+                            Text(
+                                "در صورت امتیاز ۵+ یا ۵- هنگام به‌روزرسانی هشدار می‌دهد.",
+                                color = muted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Text("افزودن نماد جدید", fontSize = 18.sp, fontWeight = FontWeight.Bold)
 
                     OutlinedTextField(
                         value = newSymbol,
@@ -474,31 +578,24 @@ fun Dashboard() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "دیده‌بان نمادها",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("دیده‌بان نمادها", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Button(
                             onClick = { refresh(symbols) },
                             enabled = !loading
                         ) {
-                            Text(
-                                if (loading) "در حال دریافت..."
-                                else "به‌روزرسانی"
-                            )
+                            Text(if (loading) "در حال دریافت..." else "به‌روزرسانی")
                         }
                     }
 
                     quotes.forEach { quote ->
-                        StockCard(quote) {
-                            removeSymbol(quote.symbol)
-                        }
+                        StockCard(
+                            quote,
+                            onRemove = { removeSymbol(quote.symbol) },
+                            onAnalyze = { shareForChatGPT(context, quote) }
+                        )
                     }
 
-                    Card(colors = CardDefaults.cardColors(
-                        containerColor = panel
-                    )) {
+                    Card(colors = CardDefaults.cardColors(containerColor = panel)) {
                         Column(
                             Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -509,30 +606,24 @@ fun Dashboard() {
                         }
                     }
 
-                    Card(colors = CardDefaults.cardColors(
-                        containerColor = panel
-                    )) {
+                    Card(colors = CardDefaults.cardColors(containerColor = panel)) {
                         Column(
                             Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Text(
-                                "استراتژی تابلوخوانی",
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("استراتژی تابلوخوانی", fontWeight = FontWeight.Bold)
                             Text("• قدرت خریدار و فروشنده")
                             Text("• ورود و خروج پول حقیقی")
-                            Text("• حجم غیرعادی")
-                            Text("• شکست مقاومت و VWAP")
-                            Text("• هشدار برای تصمیم‌گیری دستی")
+                            Text("• بررسی تغییرات قیمت")
+                            Text("• هشدار صوتی و لرزش")
+                            Text("• تحلیل تکمیلی با ChatGPT")
                         }
                     }
 
                     Text(
-                        "داده‌ها از سرویس عمومی TSETMC دریافت می‌شوند. " +
-                            "ممکن است خارج از ساعات بازار یا به دلیل محدودیت شبکه ناقص باشند. " +
+                        "داده‌ها از سرویس عمومی TSETMC دریافت می‌شوند و ممکن است ناقص یا با تأخیر باشند. " +
                             "امتیاز فعلی مدل اولیه است و تضمین سود نیست. " +
-                            "این برنامه سفارش خرید یا فروش ثبت نمی‌کند.",
+                            "آلارم فقط هنگام به‌روزرسانی بررسی می‌شود و سفارش خرید یا فروش ثبت نمی‌کند.",
                         color = muted,
                         fontSize = 11.sp
                     )
@@ -543,7 +634,11 @@ fun Dashboard() {
 }
 
 @Composable
-fun StockCard(q: StockQuote, onRemove: () -> Unit) {
+fun StockCard(
+    q: StockQuote,
+    onRemove: () -> Unit,
+    onAnalyze: () -> Unit
+) {
     val signal = signalFor(q)
 
     val changeColor = when {
@@ -566,17 +661,9 @@ fun StockCard(q: StockQuote, onRemove: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    q.symbol,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(q.symbol, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        q.change,
-                        color = changeColor,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(q.change, color = changeColor, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(10.dp))
                     TextButton(onClick = onRemove) {
                         Text("حذف", color = red)
@@ -594,21 +681,24 @@ fun StockCard(q: StockQuote, onRemove: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (signal.score > 0) "+${signal.score}"
-                    else signal.score.toString(),
+                    if (signal.score > 0) "+${signal.score}" else signal.score.toString(),
                     color = signal.color,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    signal.title,
-                    color = signal.color,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(signal.title, color = signal.color, fontWeight = FontWeight.Bold)
             }
 
             SignalGauge(signal.score, signal.color)
             Text(signal.reason, color = muted, fontSize = 12.sp)
+
+            Button(
+                onClick = onAnalyze,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = q.error.isBlank() && q.power != "—"
+            ) {
+                Text("تحلیل با ChatGPT")
+            }
 
             HorizontalDivider(color = Color.DarkGray)
 
