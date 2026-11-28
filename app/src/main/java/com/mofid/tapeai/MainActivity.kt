@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -115,11 +116,7 @@ private fun findInstrumentCode(symbol: String): String {
             return item.optString("insCode")
         }
     }
-
-    if (instruments.length() > 0) {
-        return instruments.optJSONObject(0)?.optString("insCode") ?: ""
-    }
-    throw Exception("کد نماد دریافت نشد")
+    throw Exception("نماد دقیق پیدا نشد")
 }
 
 private fun fetchQuote(symbol: String): StockQuote {
@@ -152,13 +149,11 @@ private fun fetchQuote(symbol: String): StockQuote {
         val sellIVol = number(client, "sell_I_Volume")
         val buyNVol = number(client, "buy_N_Volume")
         val sellNVol = number(client, "sell_N_Volume")
-
         val buyCount = number(client, "buy_CountI", "buy_I_Count")
         val sellCount = number(client, "sell_CountI", "sell_I_Count")
 
         val buyAvg = if (buyCount > 0) buyIVol / buyCount else 0.0
         val sellAvg = if (sellCount > 0) sellIVol / sellCount else 0.0
-
         val power = if (sellAvg > 0) buyAvg / sellAvg else 0.0
 
         val buyValue = number(client, "buy_I_Value")
@@ -197,27 +192,44 @@ private fun fetchQuote(symbol: String): StockQuote {
 
 @Composable
 fun Dashboard() {
-    var quotes by remember {
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("watchlist", android.content.Context.MODE_PRIVATE)
+    }
+
+    var symbols by remember {
         mutableStateOf(
-            listOf(StockQuote("حفاری"), StockQuote("بزاگرس"))
+            prefs.getString("symbols", "حفاری,بزاگرس")!!
+                .split(",").map { it.trim() }.filter { it.isNotBlank() }
         )
     }
+
+    var quotes by remember {
+        mutableStateOf(symbols.map { StockQuote(it) })
+    }
+    var newSymbol by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("آماده دریافت اطلاعات") }
     var lastUpdate by remember { mutableStateOf("هنوز به‌روزرسانی نشده") }
 
     val handler = remember { Handler(Looper.getMainLooper()) }
 
-    fun refresh() {
+    fun saveSymbols(list: List<String>) {
+        prefs.edit().putString("symbols", list.joinToString(",")).apply()
+    }
+
+    fun refresh(targetSymbols: List<String>) {
         if (loading) return
+        if (targetSymbols.isEmpty()) {
+            status = "هنوز نمادی اضافه نشده است"
+            return
+        }
+
         loading = true
         status = "در حال دریافت اطلاعات..."
 
         thread {
-            val results = listOf(
-                fetchQuote("حفاری"),
-                fetchQuote("بزاگرس")
-            )
+            val results = targetSymbols.map { fetchQuote(it) }
             handler.post {
                 quotes = results
                 loading = false
@@ -232,7 +244,36 @@ fun Dashboard() {
         }
     }
 
-    LaunchedEffect(Unit) { refresh() }
+    fun addSymbol() {
+        val symbol = newSymbol.trim()
+        if (symbol.isBlank()) {
+            status = "نام نماد را وارد کن"
+            return
+        }
+        if (symbols.any { it.equals(symbol, ignoreCase = true) }) {
+            status = "این نماد قبلاً اضافه شده است"
+            return
+        }
+
+        val updated = symbols + symbol
+        symbols = updated
+        quotes = quotes + StockQuote(symbol)
+        saveSymbols(updated)
+        newSymbol = ""
+        refresh(updated)
+    }
+
+    fun removeSymbol(symbol: String) {
+        val updated = symbols.filterNot { it == symbol }
+        symbols = updated
+        quotes = quotes.filterNot { it.symbol == symbol }
+        saveSymbols(updated)
+        status = "نماد $symbol حذف شد"
+    }
+
+    LaunchedEffect(Unit) {
+        refresh(symbols)
+    }
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl
@@ -278,6 +319,29 @@ fun Dashboard() {
                         }
                     }
 
+                    Text(
+                        "افزودن نماد جدید",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    OutlinedTextField(
+                        value = newSymbol,
+                        onValueChange = { newSymbol = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("نام نماد، مثل فولاد") },
+                        singleLine = true,
+                        enabled = !loading
+                    )
+
+                    Button(
+                        onClick = { addSymbol() },
+                        enabled = !loading && newSymbol.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("افزودن به دیده‌بان")
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -289,14 +353,18 @@ fun Dashboard() {
                             fontWeight = FontWeight.Bold
                         )
                         Button(
-                            onClick = { refresh() },
+                            onClick = { refresh(symbols) },
                             enabled = !loading
                         ) {
                             Text(if (loading) "در حال دریافت..." else "به‌روزرسانی")
                         }
                     }
 
-                    quotes.forEach { StockCard(it) }
+                    quotes.forEach { quote ->
+                        StockCard(quote) {
+                            removeSymbol(quote.symbol)
+                        }
+                    }
 
                     Card(colors = CardDefaults.cardColors(
                         containerColor = panel
@@ -341,7 +409,7 @@ fun Dashboard() {
 }
 
 @Composable
-fun StockCard(q: StockQuote) {
+fun StockCard(q: StockQuote, onRemove: () -> Unit) {
     val changeColor = when {
         q.change.startsWith("-") -> red
         q.change != "—" -> green
@@ -359,10 +427,17 @@ fun StockCard(q: StockQuote) {
         ) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(q.symbol, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(q.change, color = changeColor, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(q.change, color = changeColor, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(10.dp))
+                    TextButton(onClick = onRemove) {
+                        Text("حذف", color = red)
+                    }
+                }
             }
 
             HorizontalDivider(color = Color.DarkGray)
