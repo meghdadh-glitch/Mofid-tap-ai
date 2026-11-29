@@ -456,7 +456,6 @@ private fun SignalGauge(score: Int, color: Color) {
 @Composable
 
 
-@Composable
 fun Dashboard() {
     val context = LocalContext.current
     val prefs = remember {
