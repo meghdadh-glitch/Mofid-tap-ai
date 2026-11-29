@@ -454,6 +454,9 @@ private fun SignalGauge(score: Int, color: Color) {
 }
 
 @Composable
+
+
+@Composable
 fun Dashboard() {
     val context = LocalContext.current
     val prefs = remember {
@@ -474,6 +477,32 @@ fun Dashboard() {
     }
     var status by remember { mutableStateOf("آماده دریافت اطلاعات") }
     var lastUpdate by remember { mutableStateOf("هنوز به‌روزرسانی نشده") }
+
+    val liveAlerts = remember(quotes) {
+        quotes.flatMap { q ->
+            if (q.error.isNotBlank() || q.power == "—" || q.change == "—") {
+                emptyList()
+            } else {
+                val power = q.power.replace(",", "").toDoubleOrNull() ?: 0.0
+                val flow = q.moneyFlow
+                    .replace(" میلیارد تومان", "")
+                    .replace(",", "").toDoubleOrNull() ?: 0.0
+                val signal = signalFor(q)
+
+                buildList {
+                    if (signal.score <= -5) {
+                        add("${q.symbol}: فشار فروش قوی؛ احتمال عرضه سنگین")
+                    }
+                    if (power in 0.01..0.90) {
+                        add("${q.symbol}: کاهش قدرت خریدار؛ قدرت فعلی ${q.power}")
+                    }
+                    if (flow <= -1.0) {
+                        add("${q.symbol}: خروج پول حقیقی؛ خالص جریان ${q.moneyFlow}")
+                    }
+                }
+            }
+        }
+    }
 
     fun saveSymbols(list: List<String>) {
         prefs.edit().putString("symbols", list.joinToString(",")).apply()
@@ -539,6 +568,40 @@ fun Dashboard() {
                 ) {
                     Text("MOFID TAPE AI", color = green, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     Text("سامانه هوشمند تابلوخوانی بورس تهران", color = muted)
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                "هشدارهای تابلوخوانی",
+                                color = Color(0xFFB71C1C),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            if (liveAlerts.isEmpty()) {
+                                Text(
+                                    "در داده‌های فعلی هشدار معتبری ثبت نشده است.",
+                                    color = Color(0xFFB71C1C),
+                                    fontSize = 13.sp
+                                )
+                            } else {
+                                liveAlerts.forEach { alert ->
+                                    Text(
+                                        "● $alert",
+                                        color = Color(0xFFB71C1C),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Card(colors = CardDefaults.cardColors(containerColor = panel)) {
                         Column(Modifier.padding(16.dp)) {
