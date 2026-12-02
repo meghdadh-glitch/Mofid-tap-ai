@@ -258,18 +258,48 @@ private fun getJson(address: String): JSONObject {
 
 private fun findInstrumentCode(symbol: String): String {
     val encoded = URLEncoder.encode(symbol, "UTF-8")
+    
+private fun normalizeSymbol(value: String): String {
+    return value.trim()
+        .replace('ي', 'ی')
+        .replace('ك', 'ک')
+        .replace("ـ", "")
+        .replace("\u200c", "")
+        .replace(Regex("\\s+"), "")
+        .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
+}
+
+private fun findInstrumentCode(symbol: String): String {
+    val cleanSymbol = symbol.trim()
+    if (cleanSymbol.isBlank()) {
+        throw Exception("نام نماد خالی است")
+    }
+
+    val encoded = URLEncoder.encode(cleanSymbol, "UTF-8")
     val json = getJson(
         "https://cdn.tsetmc.com/api/Instrument/GetInstrumentSearch/$encoded"
     )
+
     val instruments = json.optJSONArray("instrumentSearch")
-        ?: throw Exception("نماد پیدا نشد")
+        ?: throw Exception("نماد در TSETMC پیدا نشد")
+
+    val wanted = normalizeSymbol(cleanSymbol)
 
     for (i in 0 until instruments.length()) {
         val item = instruments.optJSONObject(i) ?: continue
-        if (item.optString("lVal18AFC") == symbol) {
-            return item.optString("insCode")
+        val listedSymbol = item.optString("lVal18AFC")
+        val code = item.optString("insCode")
+
+        if (code.isNotBlank() &&
+            normalizeSymbol(listedSymbol) == wanted
+        ) {
+            return code
         }
     }
+
+    throw Exception("نماد دقیق پیدا نشد؛ املای نماد را بررسی کن")
+}
+
     throw Exception("نماد دقیق پیدا نشد")
 }
 
