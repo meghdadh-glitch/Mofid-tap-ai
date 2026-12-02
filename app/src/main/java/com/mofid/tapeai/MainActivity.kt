@@ -300,8 +300,6 @@ private fun findInstrumentCode(symbol: String): String {
     throw Exception("نماد دقیق پیدا نشد؛ املای نماد را بررسی کن")
 }
 
-    throw Exception("نماد دقیق پیدا نشد")
-}
 
 private fun fetchQuote(symbol: String): StockQuote {
     try {
