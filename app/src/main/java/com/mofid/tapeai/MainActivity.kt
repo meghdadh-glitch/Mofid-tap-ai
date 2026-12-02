@@ -256,7 +256,8 @@ private fun getJson(address: String): JSONObject {
     }
 }
 
-private fun findInstrumentCode(symbol: String): String { 
+private fun normalizeSymbol(value: String): String {
+    return value.trim()
         .replace('ي', 'ی')
         .replace('ك', 'ک')
         .replace("ـ", "")
