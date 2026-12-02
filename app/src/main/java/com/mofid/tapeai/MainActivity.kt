@@ -256,9 +256,7 @@ private fun getJson(address: String): JSONObject {
     }
 }
 
-private fun findInstrumentCode(symbol: String): String {
-    val encoded = URLEncoder.encode(symbol, "UTF-8")
-    
+private fun findInstrumentCode(symbol: String): String { 
 private fun normalizeSymbol(value: String): String {
     return value.trim()
         .replace('ي', 'ی')
